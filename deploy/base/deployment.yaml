@@ -1,0 +1,44 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: release-demo
+  labels:
+    app: release-demo
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: release-demo
+  template:
+    metadata:
+      labels:
+        app: release-demo
+    spec:
+      containers:
+      - name: app
+        # The tag is set per environment by Kargo (kustomize-set-image) in deploy/overlays/<env>
+        image: ghcr.io/martysohio/release-demo-app
+        ports:
+        - name: http
+          containerPort: 8080
+        env:
+        - name: APP_ENV
+          value: unknown   # patched per overlay
+        # Readiness uses "/" on purpose. /healthz is what the Kargo verification
+        # checks, so a build with a broken /healthz still rolls out in dev and
+        # then fails verification there (see app/server.py).
+        readinessProbe:
+          httpGet:
+            path: /
+            port: http
+          periodSeconds: 5
+        resources:
+          requests:
+            cpu: 10m
+            memory: 32Mi
+          limits:
+            memory: 64Mi
+        securityContext:
+          allowPrivilegeEscalation: false
+          runAsNonRoot: true
+          runAsUser: 65534

@@ -1,0 +1,29 @@
+# Verification run after every promotion to dev and prod.
+#
+# The AnalysisRun runs on the Kargo agent of the general-demo cluster (the
+# instance's default shard), the same cluster as the app. It can therefore call
+# the Service by its in-cluster DNS name.
+#
+# /healthz returns {"status":"ok",...}. A build containing app/BREAK_HEALTHCHECK
+# returns 503, so the metric errors and the verification fails.
+apiVersion: argoproj.io/v1alpha1
+kind: AnalysisTemplate
+metadata:
+  name: healthcheck
+  namespace: release-demo
+spec:
+  args:
+  - name: url
+  metrics:
+  - name: healthz
+    initialDelay: 10s
+    interval: 10s
+    count: 3
+    failureLimit: 0
+    consecutiveErrorLimit: 2
+    successCondition: result == "ok"
+    provider:
+      web:
+        url: "{{args.url}}"
+        jsonPath: "{$.status}"
+        timeoutSeconds: 5

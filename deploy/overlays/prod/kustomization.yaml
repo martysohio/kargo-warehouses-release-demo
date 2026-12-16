@@ -1,0 +1,18 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: release-demo-prod
+resources:
+- ../../base
+patches:
+- target:
+    kind: Deployment
+    name: release-demo
+  patch: |
+    - op: replace
+      path: /spec/template/spec/containers/0/env/0/value
+      value: prod
+# Kargo's prod Stage rewrites this tag on every promotion. Only vX.Y.Z-prod
+# tags can ever land here.
+images:
+- name: ghcr.io/martysohio/release-demo-app
+  newTag: v0.0.0-placeholder

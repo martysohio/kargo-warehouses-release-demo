@@ -1,0 +1,137 @@
+# Cuts a production release: vX.Y.Z-prod
+#
+# Build once, promote the artifact: this workflow never rebuilds. It adds the
+# tag vX.Y.Z-prod to an existing dev build, so the image that reaches prod is
+# byte-for-byte the image that was tested in dev.
+#
+# Two ways in:
+#
+#   1. Kargo (the release Stage) dispatches it with the dev tag of a build that
+#      is already verified in dev:   source_tag=v1.2.0-dev.42.g1a2b3c4
+#      The workflow tags that image v1.2.0-prod and pushes git tag v1.2.0.
+#
+#   2. A person pushes a git tag, as the customer does today:
+#        git tag v1.2.0 && git push origin v1.2.0
+#      The workflow finds the newest dev build of that commit and tags it
+#      v1.2.0-prod. The commit must already have a dev build.
+#
+# The new vX.Y.Z-prod tag is picked up by the Kargo Warehouse "release-builds".
+# That Freight goes through dev (and is verified again) before release and prod.
+#
+# A tag pushed with GITHUB_TOKEN doesn't trigger workflows, so path 1 can't
+# re-trigger this workflow through path 2.
+name: release
+
+on:
+  push:
+    tags: ["v[0-9]+.[0-9]+.[0-9]+"]
+  workflow_dispatch:
+    inputs:
+      source_tag:
+        description: "Dev image tag to release, e.g. v1.2.0-dev.42.g1a2b3c4"
+        required: true
+
+permissions:
+  contents: write
+  packages: write
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+env:
+  IMAGE: ghcr.io/${{ github.repository_owner }}/release-demo-app
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - uses: imjasonh/setup-crane@v0.7
+
+      - name: Log in to GHCR
+        run: crane auth login ghcr.io -u "${{ github.actor }}" -p "${{ secrets.GITHUB_TOKEN }}"
+
+      - name: Resolve source image and version
+        id: resolve
+        env:
+          SOURCE_TAG: ${{ inputs.source_tag }}
+        run: |
+          set -euo pipefail
+          if [[ "$GITHUB_EVENT_NAME" == "workflow_dispatch" ]]; then
+            if [[ ! "$SOURCE_TAG" =~ ^v([0-9]+\.[0-9]+\.[0-9]+)-dev\.[0-9]+\.g([0-9a-f]{7})$ ]]; then
+              echo "::error::source_tag '$SOURCE_TAG' is not a dev build tag (vX.Y.Z-dev.N.gSHA)"
+              exit 1
+            fi
+            version="v${BASH_REMATCH[1]}"
+            sha="$(git rev-parse --verify "${BASH_REMATCH[2]}^{commit}")"
+            source="$SOURCE_TAG"
+          else
+            version="$GITHUB_REF_NAME"
+            sha="$GITHUB_SHA"
+            short="${sha:0:7}"
+            # Newest dev build of this commit (highest run number).
+            source="$(crane ls "$IMAGE" \
+              | grep -E "^${version//./\\.}-dev\.[0-9]+\.g${short}\$" \
+              | sort -t. -k4,4n | tail -n1 || true)"
+            if [[ -z "$source" ]]; then
+              echo "::error::No dev build ${version}-dev.*.g${short} found. Push this commit to a branch so it's built (and verified in dev), and check that app/VERSION matches ${version#v}."
+              exit 1
+            fi
+          fi
+          {
+            echo "version=$version"
+            echo "sha=$sha"
+            echo "source=$source"
+            echo "target=${version}-prod"
+          } >> "$GITHUB_OUTPUT"
+          echo "Releasing $IMAGE:$source as ${version}-prod (commit $sha)"
+
+      - name: Tag image vX.Y.Z-prod
+        env:
+          SOURCE: ${{ steps.resolve.outputs.source }}
+          TARGET: ${{ steps.resolve.outputs.target }}
+        run: |
+          set -euo pipefail
+          src_digest="$(crane digest "$IMAGE:$SOURCE")"
+          if existing="$(crane digest "$IMAGE:$TARGET" 2>/dev/null)"; then
+            if [[ "$existing" == "$src_digest" ]]; then
+              echo "$TARGET already points at $src_digest; nothing to do"
+              exit 0
+            fi
+            echo "::error::$TARGET already exists with a different digest ($existing). Release tags are immutable: bump app/VERSION."
+            exit 1
+          fi
+          crane tag "$IMAGE:$SOURCE" "$TARGET"
+          echo "Tagged $IMAGE@$src_digest as $TARGET"
+
+      - name: Push git tag
+        if: github.event_name == 'workflow_dispatch'
+        env:
+          VERSION: ${{ steps.resolve.outputs.version }}
+          SHA: ${{ steps.resolve.outputs.sha }}
+          SOURCE: ${{ steps.resolve.outputs.source }}
+        run: |
+          set -euo pipefail
+          if git ls-remote --exit-code --tags origin "refs/tags/$VERSION" >/dev/null; then
+            echo "git tag $VERSION already exists"
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git tag -a "$VERSION" "$SHA" -m "Release $VERSION (from $SOURCE, cut by Kargo)"
+          git push origin "refs/tags/$VERSION"
+
+      - name: Summary
+        run: |
+          {
+            echo "### Release ${{ steps.resolve.outputs.version }}"
+            echo "| | |"
+            echo "|---|---|"
+            echo "| Source build | \`${{ steps.resolve.outputs.source }}\` |"
+            echo "| Release image | \`${IMAGE}:${{ steps.resolve.outputs.target }}\` |"
+            echo "| Commit | \`${{ steps.resolve.outputs.sha }}\` |"
+          } >> "$GITHUB_STEP_SUMMARY"
