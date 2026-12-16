@@ -14,4 +14,4 @@ patches:
 # Kargo's dev Stage rewrites this tag on every promotion.
 images:
 - name: ghcr.io/martysohio/release-demo-app
-  newTag: v1.0.0-dev.1.g797c41a
+  newTag: v1.0.0-prod
