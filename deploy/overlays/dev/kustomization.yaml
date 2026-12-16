@@ -15,4 +15,4 @@ patches:
 # and sets the real tag there; the Argo CD app tracks env/dev.
 images:
 - name: ghcr.io/martysohio/release-demo-app
-  newTag: v1.0.0-dev.4.g3e1c325
+  newTag: v1.0.1-dev.5.g92ee267
