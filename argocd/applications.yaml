@@ -1,6 +1,8 @@
 # One Argo CD Application per environment, on the Akuity Argo CD instance
 # (marty-test), deploying to the general-demo cluster.
 #
+# Each app tracks its own branch (env/dev, env/prod), which only Kargo writes:
+# the deploy PromotionTask renders deploy/ from main onto it.
 # No automated sync: Kargo drives every deployment. Its argocd-update step
 # syncs the app to the exact commit the Promotion pushed.
 # The authorized-stage annotation is what allows that Kargo Stage to do so.
@@ -15,7 +17,7 @@ spec:
   project: default
   source:
     repoURL: https://github.com/martysohio/kargo-warehouses-release-demo.git
-    targetRevision: main
+    targetRevision: env/dev
     path: deploy/overlays/dev
   destination:
     name: general-demo
@@ -35,7 +37,7 @@ spec:
   project: default
   source:
     repoURL: https://github.com/martysohio/kargo-warehouses-release-demo.git
-    targetRevision: main
+    targetRevision: env/prod
     path: deploy/overlays/prod
   destination:
     name: general-demo

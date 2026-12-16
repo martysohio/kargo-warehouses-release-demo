@@ -1,6 +1,13 @@
-# Shared "deploy" task used by dev and prod: set the image tag in the env's
-# Kustomize overlay, commit to main, and sync the env's Argo CD Application to
-# that commit.
+# Shared "deploy" task used by dev and prod.
+#
+# Renders deploy/ from main onto a branch per Stage (env/dev, env/prod), sets
+# the image tag in that env's overlay, pushes, and syncs the env's Argo CD
+# Application (which tracks that branch) to the pushed commit.
+#
+# Why a branch per Stage: if both apps tracked main, a prod promotion would move
+# main and dev's app would no longer be at the revision its last promotion
+# recorded, so Kargo would report dev Unhealthy. It also keeps Kargo's commits
+# off main.
 #
 # The caller passes the tag. Two Warehouses watch the same image repo, so a
 # bare imageFrom(repo) would be ambiguous in dev.
@@ -23,7 +30,17 @@ spec:
       repoURL: ${{ vars.repoURL }}
       checkout:
       - branch: main
+        path: ./src
+      - branch: env/${{ vars.env }}
+        create: true
         path: ./out
+  - uses: git-clear
+    config:
+      path: ./out
+  - uses: copy
+    config:
+      inPath: ./src/deploy
+      outPath: ./out/deploy
   - uses: kustomize-set-image
     config:
       path: ./out/deploy/overlays/${{ vars.env }}

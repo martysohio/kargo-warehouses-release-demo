@@ -62,8 +62,8 @@ split the tags with `allowTagsRegexes`.
 | `app/` | Tiny Python web app: `/` shows env and build, `/healthz` is the verification target |
 | `.github/workflows/build-dev.yaml` | Push to any branch (changes under `app/`) → multi-arch `vX.Y.Z-dev.N.gSHA` image |
 | `.github/workflows/release.yaml` | Retags a dev build as `vX.Y.Z-prod` and pushes git tag `vX.Y.Z` |
-| `deploy/` | Kustomize base and `dev`/`prod` overlays. Kargo commits the image tag here |
-| `argocd/applications.yaml` | `release-demo-dev` and `release-demo-prod` on the `general-demo` cluster |
+| `deploy/` | Kustomize base and `dev`/`prod` overlays. On `main` the tag is a placeholder: each promotion renders `deploy/` onto branch `env/dev` or `env/prod` and sets the tag there |
+| `argocd/applications.yaml` | `release-demo-dev` and `release-demo-prod` on the `general-demo` cluster, tracking `env/dev` and `env/prod` |
 | `kargo/` | Project, Warehouses, AnalysisTemplate, PromotionTask, Stages |
 | `scripts/create-secrets.sh` | Creates the Kargo git and GitHub API Secrets from one PAT |
 | `scripts/new-dev-build.sh` | Pushes a trivial change under `app/` to trigger a dev build (`--broken` for a failing one) |
@@ -125,6 +125,11 @@ commit's newest dev build and tags it `v1.1.0-prod`. From there it's the same
 as step 4.
 
 ## Caveats
+- **A branch per Stage, not a shared `main`.** If both Argo CD apps tracked
+  `main`, a prod promotion would move `main` and leave dev's app behind the
+  revision its last promotion recorded. Kargo would then mark dev Unhealthy
+  (this happened during the first run). Rendering onto `env/dev` and `env/prod`
+  avoids that and keeps Kargo's commits off `main`.
 - **Dev shows whatever was promoted last.** A new dev build replaces a
   release build in dev, and vice versa. prod only needs the release build to
   have been verified in dev once.
