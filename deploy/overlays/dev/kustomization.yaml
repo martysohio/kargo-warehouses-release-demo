@@ -11,7 +11,8 @@ patches:
     - op: replace
       path: /spec/template/spec/containers/0/env/0/value
       value: dev
-# Kargo's dev Stage rewrites this tag on every promotion.
+# Placeholder on main. Kargo's dev Stage renders deploy/ onto branch env/dev
+# and sets the real tag there; the Argo CD app tracks env/dev.
 images:
 - name: ghcr.io/martysohio/release-demo-app
   newTag: v1.0.0-prod
