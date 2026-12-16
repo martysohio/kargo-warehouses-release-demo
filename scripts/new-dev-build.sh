@@ -20,6 +20,6 @@ esac
 
 git add -A app
 git commit -q -m "$msg"
-git push -q origin HEAD
+git push -q "${PUSH_REMOTE:-origin}" HEAD
 echo "Pushed $(git rev-parse --short=7 HEAD) on $(git branch --show-current): $msg"
 echo "Watch the build:  gh run watch \$(gh run list -w build-dev -L1 --json databaseId -q '.[0].databaseId')"
