@@ -13,30 +13,40 @@ the Akuity Platform.
 ## Pipeline
 
 ```
-  GitHub Actions                       Kargo project "release-demo"
-  ──────────────                       ────────────────────────────
+  GitHub Actions                              Kargo project "release-demo"
+  ──────────────                              ────────────────────────────
 
-  push to any branch ─▶ v1.2.0-dev.42.g1a2b3c4 ─▶ [dev-builds] ──────┐
-                                                                    ├─▶ dev ─────▶ release ─────▶ prod
-  release.yaml ──────▶ v1.2.0-prod ────────────▶ [release-builds] ──┘   auto,      manual         auto,
-       ▲                                                                verified   (the control)  verified
-       └──────────── dispatched by the release Stage ─────────────────────────────────┘
-                     (or by pushing git tag v1.2.0)
+  push to any branch ─▶ v1.2.0-dev.42.g1a2b3c4 ─▶ [dev-builds] ─────▶ dev ─────▶ release
+                                                                     auto,      manual
+                                                                     verified   (the control)
+                                                                                   │
+  release.yaml ◀──────────────── dispatched by the release Stage ──────────────────┘
+       │                         (or by pushing git tag v1.2.0)
+       ▼
+  v1.2.0-prod ─────────────────────────────────▶ [release-builds] ──▶ uat ───────▶ prod
+                                                                     auto,        auto, verified,
+                                                                     verified     GitHub Release
 ```
 
 | Stage | Takes Freight from | Promotion | What it does |
 |---|---|---|---|
-| **dev** | `dev-builds` **and** `release-builds`, directly | automatic | Deploys the image to `release-demo-dev`, then runs the `healthcheck` AnalysisTemplate |
-| **release** | `dev-builds` **and** `release-builds`, only after they're **verified in dev** | **manual** | The release control. Dev build: cuts `vX.Y.Z-prod` from it. `-prod` build: approves it and creates the GitHub Release |
-| **prod** | `release-builds` **only**, from `release` | automatic | Deploys to `release-demo-prod`, then runs the `healthcheck` AnalysisTemplate |
+| **dev** | `dev-builds`, directly | automatic | Deploys the image to `release-demo-dev`, then runs the `healthcheck` AnalysisTemplate |
+| **release** | `dev-builds`, only after it's **verified in dev** | **manual** | The release control. Cuts `vX.Y.Z-prod` from that exact image (no deployment) |
+| **uat** | `release-builds`, directly | automatic | Deploys to `release-demo-uat`, then runs the `healthcheck` AnalysisTemplate |
+| **prod** | `release-builds`, only after it's **verified in uat** | automatic | Deploys to `release-demo-prod`, creates the GitHub Release `vX.Y.Z`, then runs the `healthcheck` AnalysisTemplate |
 
-Why a dev build can never reach prod: prod doesn't request the `dev-builds`
-origin at all. No verification or approval setting is involved; prod's
+The two lanes only meet at the release Stage. In the Kargo UI, dev builds
+stay on the top row (dev → release) and release builds on the bottom row
+(uat → prod).
+
+Why a dev build can never reach uat or prod: neither requests the `dev-builds`
+origin. No verification or approval setting is involved; their
 `requestedFreight` simply doesn't include it.
 
-Why a release build must pass dev first: `vX.Y.Z-prod` Freight is auto-promoted
-to dev and verified there. `release` only accepts it once it's verified in dev,
-and prod only accepts it from `release`.
+Why a release build was verified in dev first: the only way Kargo produces a
+`-prod` tag is the release Stage, and it only accepts dev builds already
+verified in dev. The `-prod` image is that same digest, verified again in uat
+before prod.
 
 ### Build once, promote the artifact
 `release.yaml` never rebuilds. It adds the tag `vX.Y.Z-prod` to the **same
@@ -62,8 +72,8 @@ split the tags with `allowTagsRegexes`.
 | `app/` | Tiny Python web app: `/` shows env and build, `/healthz` is the verification target |
 | `.github/workflows/build-dev.yaml` | Push to any branch (changes under `app/`) → multi-arch `vX.Y.Z-dev.N.gSHA` image |
 | `.github/workflows/release.yaml` | Retags a dev build as `vX.Y.Z-prod` and pushes git tag `vX.Y.Z` |
-| `deploy/` | Kustomize base and `dev`/`prod` overlays. On `main` the tag is a placeholder: each promotion renders `deploy/` onto branch `env/dev` or `env/prod` and sets the tag there |
-| `argocd/applications.yaml` | `release-demo-dev` and `release-demo-prod` on the `general-demo` cluster, tracking `env/dev` and `env/prod` |
+| `deploy/` | Kustomize base and `dev`/`uat`/`prod` overlays. On `main` the tag is a placeholder: each promotion renders `deploy/` onto branch `env/<stage>` and sets the tag there |
+| `argocd/applications.yaml` | `release-demo-dev`, `release-demo-uat` and `release-demo-prod` on the `general-demo` cluster, tracking `env/dev`, `env/uat` and `env/prod` |
 | `kargo/` | Project, Warehouses, AnalysisTemplate, PromotionTask, Stages |
 | `scripts/create-secrets.sh` | Creates the Kargo git and GitHub API Secrets from one PAT |
 | `scripts/new-dev-build.sh` | Pushes a trivial change under `app/` to trigger a dev build (`--broken` for a failing one) |
@@ -83,6 +93,8 @@ Service.
    ```sh
    argocd app create -f argocd/applications.yaml   # or apply via the Akuity UI/API
    ```
+   Each app tracks a branch `env/<stage>`, which must exist first:
+   `for e in dev uat prod; do git push origin main:refs/heads/env/$e; done`
 4. **Kargo:**
    ```sh
    kargo apply -f kargo/00-project.yaml
@@ -96,9 +108,10 @@ Service.
 ## Demo script
 
 1. **A dev build deploys to dev only.**
-   `./scripts/new-dev-build.sh` (works on any branch). After about 2 minutes,
-   `v1.0.0-dev.N.gSHA` appears in `dev-builds`, auto-promotes to dev and is
-   verified. In the Kargo UI it's a candidate for **release**, but **prod has
+   `./scripts/new-dev-build.sh` (works on any branch). Within about 5 minutes
+   (the Warehouse polling interval; click **Refresh** on the Warehouse to skip
+   the wait), `v1.0.0-dev.N.gSHA` appears in `dev-builds`, auto-promotes to dev
+   and is verified. It's a candidate for **release**, but **uat and prod have
    nothing to promote**.
 2. **A broken build stops at dev.**
    `./scripts/new-dev-build.sh --broken`. It deploys to dev, `/healthz`
@@ -108,13 +121,10 @@ Service.
    Promote a verified dev build to **release**. The promotion checks that
    `v1.0.0` isn't released yet, dispatches `release.yaml`, and waits for git
    tag `v1.0.0`. `v1.0.0-prod` then shows up in `release-builds`.
-4. **The release build re-verifies in dev.**
-   `v1.0.0-prod` auto-promotes to dev and is verified, the same rule as for
-   any other build.
-5. **Approve it for prod.**
-   Promote `v1.0.0-prod` to **release**. That creates the GitHub Release
-   `v1.0.0`. prod auto-promotes it and verifies it.
-6. **Next version.** Bump `app/VERSION` (e.g. `1.1.0`) and push. Trying to
+4. **The release build deploys to uat, then prod.**
+   `v1.0.0-prod` auto-promotes to uat and is verified, then auto-promotes to
+   prod, which creates the GitHub Release `v1.0.0` and is verified.
+5. **Next version.** Bump `app/VERSION` (e.g. `1.1.0`) and push. Trying to
    cut a version that already exists fails at `check-unreleased` with a clear
    message.
 
@@ -122,19 +132,21 @@ Service.
 a commit that already has a dev build:
 `git tag v1.1.0 <sha> && git push origin v1.1.0`. `release.yaml` finds that
 commit's newest dev build and tags it `v1.1.0-prod`. From there it's the same
-as step 4.
+as step 4. Note this path skips the release Stage, so nothing checks that the
+dev build was verified in dev (uat still verifies it before prod).
 
 ## Caveats
-- **A branch per Stage, not a shared `main`.** If both Argo CD apps tracked
-  `main`, a prod promotion would move `main` and leave dev's app behind the
-  revision its last promotion recorded. Kargo would then mark dev Unhealthy
-  (this happened during the first run). Rendering onto `env/dev` and `env/prod`
-  avoids that and keeps Kargo's commits off `main`.
-- **Dev shows whatever was promoted last.** A new dev build replaces a
-  release build in dev, and vice versa. prod only needs the release build to
-  have been verified in dev once.
+- **A branch per Stage, not a shared `main`.** If the Argo CD apps all
+  tracked `main`, a prod promotion would move `main` and leave the other apps
+  behind the revision their last promotion recorded. Kargo would then mark
+  them Unhealthy (this happened during the first run). Rendering onto
+  `env/<stage>` avoids that and keeps Kargo's commits off `main`.
+- **Warehouses poll every 5 minutes on this instance**, even with
+  `interval: 1m`: the controller enforces a minimum. Refresh the Warehouse, or
+  add a GitHub webhook receiver, for instant pickup.
 - **Auto-promotion holds.** Manually promoting older Freight to dev (a
   rollback) puts an auto-promotion hold on dev. New builds then stop
   deploying until you promote the newest Freight by hand.
-- **A `vX.Y.Z-prod` tag pushed by hand still has to pass dev and release**
-  before prod. It can't skip the pipeline.
+- **A `vX.Y.Z-prod` tag pushed by hand still has to pass uat** before prod,
+  but it skips dev and release. Restrict who can push `-prod` tags to the
+  registry (here, only `release.yaml` has a token that can).

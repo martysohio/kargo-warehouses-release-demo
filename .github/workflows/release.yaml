@@ -16,7 +16,7 @@
 #      v1.2.0-prod. The commit must already have a dev build.
 #
 # The new vX.Y.Z-prod tag is picked up by the Kargo Warehouse "release-builds".
-# That Freight goes through dev (and is verified again) before release and prod.
+# That Freight is deployed and verified in uat, then deployed to prod.
 #
 # A tag pushed with GITHUB_TOKEN doesn't trigger workflows, so path 1 can't
 # re-trigger this workflow through path 2.
