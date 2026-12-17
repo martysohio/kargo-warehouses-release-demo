@@ -24,7 +24,7 @@ the Akuity Platform.
        │                         (or by pushing git tag v1.2.0)
        ▼
   v1.2.0-prod ─────────────────────────────────▶ [release-builds] ──▶ uat ───────▶ prod
-                                                                     auto,        auto, verified,
+                                                                     auto,        manual, verified,
                                                                      verified     GitHub Release
 ```
 
@@ -33,7 +33,7 @@ the Akuity Platform.
 | **dev** | `dev-builds`, directly | automatic | Deploys the image to `release-demo-dev`, then runs the `healthcheck` AnalysisTemplate |
 | **release** | `dev-builds`, only after it's **verified in dev** | **manual** | The release control. Cuts `vX.Y.Z-prod` from that exact image (no deployment) |
 | **uat** | `release-builds`, directly | automatic | Deploys to `release-demo-uat`, then runs the `healthcheck` AnalysisTemplate |
-| **prod** | `release-builds`, only after it's **verified in uat** | automatic | Deploys to `release-demo-prod`, creates the GitHub Release `vX.Y.Z`, then runs the `healthcheck` AnalysisTemplate |
+| **prod** | `release-builds`, only after it's **verified in uat** | **manual** | Deploys to `release-demo-prod`, creates the GitHub Release `vX.Y.Z`, then runs the `healthcheck` AnalysisTemplate |
 
 The two lanes only meet at the release Stage. In the Kargo UI, dev builds
 stay on the top row (dev → release) and release builds on the bottom row
@@ -121,10 +121,13 @@ Service.
    Promote a verified dev build to **release**. The promotion checks that
    `v1.0.0` isn't released yet, dispatches `release.yaml`, and waits for git
    tag `v1.0.0`. `v1.0.0-prod` then shows up in `release-builds`.
-4. **The release build deploys to uat, then prod.**
-   `v1.0.0-prod` auto-promotes to uat and is verified, then auto-promotes to
-   prod, which creates the GitHub Release `v1.0.0` and is verified.
-5. **Next version.** Bump `app/VERSION` (e.g. `1.1.0`) and push. Trying to
+4. **The release build deploys to uat.**
+   `v1.0.0-prod` auto-promotes to uat and is verified. It's now a candidate
+   for prod.
+5. **Promote it to prod.**
+   Promote `v1.0.0-prod` to **prod** by hand. That deploys it, creates the
+   GitHub Release `v1.0.0`, and verifies it.
+6. **Next version.** Bump `app/VERSION` (e.g. `1.1.0`) and push. Trying to
    cut a version that already exists fails at `check-unreleased` with a clear
    message.
 

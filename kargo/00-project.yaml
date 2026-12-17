@@ -21,7 +21,5 @@ spec:
   - stageSelector:
       name: uat
     autoPromotionEnabled: true
-  # prod: auto-promotes release builds once they're verified in uat.
-  - stageSelector:
-      name: prod
-    autoPromotionEnabled: true
+  # prod: NOT auto-promoted. A person promotes a release build to prod once
+  # it's verified in uat.

@@ -5,14 +5,14 @@
 #                                                         │ GitHub Actions retags
 #                                                         ▼ the same digest
 #  release-builds (v1.2.0-prod) ───────────────────────▶ uat ─────▶ prod
-#                                                       (analysis)  (analysis,
+#                                                       (analysis)  (manual, analysis,
 #                                                                    GitHub Release)
 #
 #  dev      dev builds only. Auto-promoted, verified.
 #  release  the release control. Takes dev builds once they're verified in dev.
 #           A manual promotion cuts vX.Y.Z-prod from that exact image.
 #  uat      release builds only. Auto-promoted, verified.
-#  prod     release builds only, and only once verified in uat.
+#  prod     release builds only, and only once verified in uat. Promoted manually.
 #           A dev build can never be promoted to uat or prod: neither requests
 #           the dev-builds origin.
 apiVersion: kargo.akuity.io/v1alpha1
