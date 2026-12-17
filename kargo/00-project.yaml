@@ -10,16 +10,10 @@ metadata:
   namespace: release-demo
 spec:
   promotionPolicies:
-  # dev: every new dev build deploys automatically, as the customer's
-  # Argo CD "1.x-0" setup does today.
+  # dev: every new build (dev or release) deploys automatically, as the
+  # customer's Argo CD "1.x-0" setup does today.
   - stageSelector:
       name: dev
     autoPromotionEnabled: true
-  # release: NOT auto-promoted. Promoting a verified dev build here is the
-  # release control: it cuts vX.Y.Z-prod from that exact image.
-  # uat: every new release build deploys automatically.
-  - stageSelector:
-      name: uat
-    autoPromotionEnabled: true
-  # prod: NOT auto-promoted. A person promotes a release build to prod once
-  # it's verified in uat.
+  # prod: NOT auto-promoted. A person promotes a vX.Y.Z-prod build once it's
+  # verified in dev.

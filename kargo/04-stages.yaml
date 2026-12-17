@@ -1,20 +1,18 @@
-#  Two separate lanes, joined only by the release Stage:
+#  One pipeline, two Warehouses. prod is gated by tag:
 #
-#  dev-builds (v1.2.0-dev.42.g1a2b3c4) ─▶ dev ─────▶ release
-#                                         (analysis)  (manual: cuts v1.2.0-prod)
-#                                                         │ GitHub Actions retags
-#                                                         ▼ the same digest
-#  release-builds (v1.2.0-prod) ───────────────────────▶ uat ─────▶ prod
-#                                                       (analysis)  (manual, analysis,
-#                                                                    GitHub Release)
+#  dev-builds (v1.2.0-dev.42.g1a2b3c4) ─┐
+#                                       ├─▶ dev ─────────▶ prod
+#  release-builds (v1.2.0-prod) ────────┘   (auto,        (manual, analysis,
+#                                            analysis)     GitHub Release)
 #
-#  dev      dev builds only. Auto-promoted, verified.
-#  release  the release control. Takes dev builds once they're verified in dev.
-#           A manual promotion cuts vX.Y.Z-prod from that exact image.
-#  uat      release builds only. Auto-promoted, verified.
-#  prod     release builds only, and only once verified in uat. Promoted manually.
-#           A dev build can never be promoted to uat or prod: neither requests
-#           the dev-builds origin.
+#  dev   takes Freight from BOTH Warehouses, auto-promoted, verified.
+#  prod  takes Freight ONLY from release-builds (vX.Y.Z-prod tags), and only
+#        once it has been verified in dev. A dev build is never offered to
+#        prod: prod doesn't request the dev-builds origin at all.
+#
+#  A release is cut outside Kargo, as the customer does today: push git tag
+#  vX.Y.Z and .github/workflows/release.yaml tags that commit's dev build
+#  vX.Y.Z-prod.
 apiVersion: kargo.akuity.io/v1alpha1
 kind: Stage
 metadata:
@@ -29,107 +27,6 @@ spec:
       name: dev-builds
     sources:
       direct: true
-  promotionTemplate:
-    spec:
-      steps:
-      - task:
-          name: deploy
-        vars:
-        - name: env
-          value: dev
-        - name: imageTag
-          value: ${{ imageFrom('ghcr.io/martysohio/release-demo-app', warehouse('dev-builds')).Tag }}
-  verification:
-    analysisTemplates:
-    - name: healthcheck
-    args:
-    - name: url
-      value: http://release-demo.release-demo-dev.svc.cluster.local/healthz
----
-apiVersion: kargo.akuity.io/v1alpha1
-kind: Stage
-metadata:
-  name: release
-  namespace: release-demo
-  annotations:
-    kargo.akuity.io/color: orange
-spec:
-  requestedFreight:
-  - origin:
-      kind: Warehouse
-      name: dev-builds
-    sources:
-      stages:
-      - dev
-  promotionTemplate:
-    spec:
-      vars:
-      - name: imageRepo
-        value: ghcr.io/martysohio/release-demo-app
-      - name: githubAPI
-        value: https://api.github.com/repos/martysohio/kargo-warehouses-release-demo
-      steps:
-      - uses: compose-output
-        as: cut
-        config:
-          sourceTag: ${{ imageFrom(vars.imageRepo, warehouse('dev-builds')).Tag }}
-          version: ${{ split(imageFrom(vars.imageRepo, warehouse('dev-builds')).Tag, '-')[0] }}
-      # Refuse to re-cut a version that already exists (git tag vX.Y.Z).
-      - uses: http
-        as: check-unreleased
-        config:
-          url: ${{ vars.githubAPI }}/git/ref/tags/${{ outputs.cut.version }}
-          headers:
-          - name: Authorization
-            value: Bearer ${{ secret('github').token }}
-          - name: Accept
-            value: application/vnd.github+json
-          successExpression: response.status == 404
-          failureExpression: response.status == 200
-          errorExpression: "'${{ outputs.cut.version }} is already released. Bump app/VERSION and push a new build.'"
-      # Run .github/workflows/release.yaml for this build.
-      - uses: http
-        as: dispatch
-        config:
-          method: POST
-          url: ${{ vars.githubAPI }}/actions/workflows/release.yaml/dispatches
-          headers:
-          - name: Authorization
-            value: Bearer ${{ secret('github').token }}
-          - name: Accept
-            value: application/vnd.github+json
-          - name: Content-Type
-            value: application/json
-          body: |
-            ${{ quote({
-              "ref": "main",
-              "inputs": {"source_tag": outputs.cut.sourceTag}
-            }) }}
-      # Wait until the workflow has tagged the image and pushed git tag vX.Y.Z.
-      # The release-builds Warehouse then picks up vX.Y.Z-prod, which goes to uat.
-      - uses: http
-        as: wait-for-release
-        retry:
-          timeout: 15m
-        config:
-          url: ${{ vars.githubAPI }}/git/ref/tags/${{ outputs.cut.version }}
-          headers:
-          - name: Authorization
-            value: Bearer ${{ secret('github').token }}
-          - name: Accept
-            value: application/vnd.github+json
-          pollInterval: 15s
-          successExpression: response.status == 200
----
-apiVersion: kargo.akuity.io/v1alpha1
-kind: Stage
-metadata:
-  name: uat
-  namespace: release-demo
-  annotations:
-    kargo.akuity.io/color: purple
-spec:
-  requestedFreight:
   - origin:
       kind: Warehouse
       name: release-builds
@@ -142,15 +39,17 @@ spec:
           name: deploy
         vars:
         - name: env
-          value: uat
+          value: dev
+        # ctx.targetFreight is the Freight being promoted. Use its Warehouse to
+        # pick the right tag (both Warehouses watch the same repo).
         - name: imageTag
-          value: ${{ imageFrom('ghcr.io/martysohio/release-demo-app', warehouse('release-builds')).Tag }}
+          value: ${{ imageFrom('ghcr.io/martysohio/release-demo-app', warehouse(ctx.targetFreight.origin.name)).Tag }}
   verification:
     analysisTemplates:
     - name: healthcheck
     args:
     - name: url
-      value: http://release-demo.release-demo-uat.svc.cluster.local/healthz
+      value: http://release-demo.release-demo-dev.svc.cluster.local/healthz
 ---
 apiVersion: kargo.akuity.io/v1alpha1
 kind: Stage
@@ -161,12 +60,13 @@ metadata:
     kargo.akuity.io/color: green
 spec:
   requestedFreight:
+  # The tag gate: only vX.Y.Z-prod Freight, and only once verified in dev.
   - origin:
       kind: Warehouse
       name: release-builds
     sources:
       stages:
-      - uat
+      - dev
   promotionTemplate:
     spec:
       vars:
@@ -199,7 +99,7 @@ spec:
             ${{ quote({
               "tag_name": split(imageFrom(vars.imageRepo, warehouse('release-builds')).Tag, '-')[0],
               "name": split(imageFrom(vars.imageRepo, warehouse('release-builds')).Tag, '-')[0],
-              "body": "Image `" + vars.imageRepo + ":" + imageFrom(vars.imageRepo, warehouse('release-builds')).Tag + "` (" + imageFrom(vars.imageRepo, warehouse('release-builds')).Digest + ") verified in uat and deployed to prod by Kargo (promoted by " + ctx.meta.promotion.actor + ")."
+              "body": "Image `" + vars.imageRepo + ":" + imageFrom(vars.imageRepo, warehouse('release-builds')).Tag + "` (" + imageFrom(vars.imageRepo, warehouse('release-builds')).Digest + ") verified in dev and deployed to prod by Kargo (promoted by " + ctx.meta.promotion.actor + ")."
             }) }}
           # 422: the release already exists (e.g. redeploying the same version)
           successExpression: response.status == 201 || response.status == 422

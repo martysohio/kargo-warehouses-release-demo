@@ -4,22 +4,21 @@
 # tag vX.Y.Z-prod to an existing dev build, so the image that reaches prod is
 # byte-for-byte the image that was tested in dev.
 #
-# Two ways in:
+# How it's triggered:
 #
-#   1. Kargo (the release Stage) dispatches it with the dev tag of a build that
-#      is already verified in dev:   source_tag=v1.2.0-dev.42.g1a2b3c4
-#      The workflow tags that image v1.2.0-prod and pushes git tag v1.2.0.
-#
-#   2. A person pushes a git tag, as the customer does today:
-#        git tag v1.2.0 && git push origin v1.2.0
-#      The workflow finds the newest dev build of that commit and tags it
-#      v1.2.0-prod. The commit must already have a dev build.
+#   - A person pushes a git tag, as the customer does today:
+#       git tag v1.2.0 && git push origin v1.2.0
+#     The workflow finds the newest dev build of that commit and tags it
+#     v1.2.0-prod. The commit must already have a dev build.
+#   - Or run it by hand (workflow_dispatch) with a dev tag:
+#       source_tag=v1.2.0-dev.42.g1a2b3c4
+#     It tags that image v1.2.0-prod and pushes git tag v1.2.0.
 #
 # The new vX.Y.Z-prod tag is picked up by the Kargo Warehouse "release-builds".
-# That Freight is deployed and verified in uat, then deployed to prod.
+# That Freight is deployed and verified in dev, and can then be promoted to prod.
 #
-# A tag pushed with GITHUB_TOKEN doesn't trigger workflows, so path 1 can't
-# re-trigger this workflow through path 2.
+# A tag pushed with GITHUB_TOKEN doesn't trigger workflows, so the dispatch
+# path can't re-trigger this workflow through the tag path.
 name: release
 
 on:
@@ -122,7 +121,7 @@ jobs:
           fi
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git tag -a "$VERSION" "$SHA" -m "Release $VERSION (from $SOURCE, cut by Kargo)"
+          git tag -a "$VERSION" "$SHA" -m "Release $VERSION (from $SOURCE)"
           git push origin "refs/tags/$VERSION"
 
       - name: Summary
