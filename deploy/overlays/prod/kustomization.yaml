@@ -16,4 +16,4 @@ patches:
 # Only vX.Y.Z-prod tags can ever land on env/prod.
 images:
 - name: ghcr.io/martysohio/release-demo-app
-  newTag: v1.3.0-prod
+  newTag: v1.0.0-prod
